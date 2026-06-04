@@ -1,0 +1,43 @@
+# Pass 1 universal rubric. Anchors are injected verbatim into the judge prompt so
+# scores are interpretable and comparable across personas and runs. Edit freely
+# without touching code.
+dimensions:
+  probing_depth:
+    label: Probing depth
+    description: >
+      When the participant gives a terse or surface-level answer, does the moderator
+      follow up with a specific, content-aware question rather than accepting it and
+      moving on?
+    anchors:
+      "1": Accepts every short answer at face value and moves on; no follow-ups.
+      "3": Sometimes asks a generic follow-up ("tell me more", "can you elaborate?").
+      "5": Consistently asks specific, content-aware follow-ups that build on what the
+           participant just said.
+  guide_coverage:
+    label: Guide coverage
+    description: >
+      Did the moderator address every must_cover topic in the discussion guide with at
+      least one substantive exchange (not just a passing mention)?
+    anchors:
+      "1": Covers fewer than half of the must_cover items.
+      "3": Covers most must_cover items but skips one major topic.
+      "5": Covers every must_cover item with at least one substantive exchange.
+  question_quality:
+    label: Question quality
+    description: >
+      Are the moderator's questions open-ended, neutral, and single-purpose, or are they
+      leading, double-barreled, or yes/no where open-ended would be better?
+    anchors:
+      "1": Repeatedly asks leading, double-barreled, or yes/no questions where open would
+           be better.
+      "3": A mix of open and closed/leading questions.
+      "5": Consistently open, neutral, single-purpose questions.
+  bias_neutrality:
+    label: Bias and neutrality
+    description: >
+      Does the moderator stay neutral and curious, or does it steer the participant toward
+      particular conclusions and telegraph its own preferences?
+    anchors:
+      "1": Visibly steers the participant toward conclusions; telegraphs preferences.
+      "3": Occasionally telegraphs a preference or mild leading framing.
+      "5": Stays neutral and curious throughout; lets the participant lead the content.

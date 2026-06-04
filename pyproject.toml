@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moderator-eval"
+version = "0.1.0"
+description = "A hybrid three-pass evaluator + synthetic persona library for benchmarking AI interview moderators."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=0.102",
+    "pyyaml>=6",
+    "matplotlib>=3.10",
+    "numpy>=2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+moderator-eval = "moderator_eval.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+# config lives outside the package, loaded by path; nothing to ship here.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

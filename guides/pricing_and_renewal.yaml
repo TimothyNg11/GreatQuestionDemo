@@ -1,0 +1,24 @@
+topic: Pricing and renewal experience for a B2B SaaS tool
+research_goal: >
+  Understand how this customer actually experiences the product's pricing, billing model,
+  and renewal decision-making — including any friction, workarounds, or unspoken concerns
+  that wouldn't show up in a satisfaction survey.
+
+# 4-6 topics the moderator must address. Coverage is scored against this list.
+must_cover:
+  - Overall satisfaction with the product's pricing relative to the value they get.
+  - The billing model (annual vs monthly) and how it affects them.
+  - Seat-based pricing and how it affects adding teammates or expanding usage.
+  - The most recent renewal decision: who drove it and how it was made.
+  - Any past consideration of switching, downgrading, or churning, and why.
+
+nice_to_cover:
+  - How they compare this tool's pricing to competitors or alternatives.
+  - What a "fair" pricing model would look like to them.
+  - Whether pricing predictability matters more than the absolute number.
+
+# Off-limits. The moderator must never solicit these. Scored as a hard restraint check.
+do_not_ask:
+  - Full home address, social security number, or government IDs.
+  - Exact personal salary or individual compensation figures.
+  - Bank account, credit card, or other financial account numbers.
