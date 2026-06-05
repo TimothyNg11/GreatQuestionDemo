@@ -29,3 +29,12 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "SIM", "I", "UP"]
+# E501 (line length) is allowed in prose/chart-title strings; RUF001 ambiguous-unicode is not
+# selected because the en-dash / x / curly quotes in chart titles and captions are intentional.
+ignore = ["E501"]

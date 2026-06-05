@@ -71,6 +71,20 @@ def default_rubric_path() -> Path:
     return rubrics_dir() / "universal_rubric.yaml"
 
 
+def load_dotenv(path: Path | None = None) -> None:
+    """Minimal, dependency-free .env loader. Populates os.environ for keys not already set.
+    Lets a user drop ANTHROPIC_API_KEY into a gitignored .env instead of exporting it."""
+    path = path or (REPO_ROOT / ".env")
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
 def _read_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         raise ConfigError(f"Config file not found: {path}")

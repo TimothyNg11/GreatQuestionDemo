@@ -5,6 +5,9 @@ results/
 .env
 *.env
 
+# Local run logs
+*.log
+
 # Python
 __pycache__/
 *.py[cod]

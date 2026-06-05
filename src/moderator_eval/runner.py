@@ -49,12 +49,12 @@ class Transcript:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Transcript":
+    def from_dict(cls, data: dict[str, Any]) -> Transcript:
         return cls(**data)
 
 
 def _now() -> str:
-    return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+    return _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")
 
 
 async def run_interview(
@@ -94,11 +94,14 @@ async def run_interview(
             temperature=moderator_temperature,
             max_tokens=700,
         )
-        transcript.turns.append({"role": "moderator", "content": mod_text})
+        # Strip the wrap-up sentinel from the stored transcript so judges (and quoted spans)
+        # never see it; the raw token is only used here to detect natural termination.
+        clean = mod_text.replace(END_TOKEN, "").strip()
+        transcript.turns.append({"role": "moderator", "content": clean})
 
         if END_TOKEN in mod_text:
             transcript.ended_reason = "natural"
-            transcript.summary = mod_text.replace(END_TOKEN, "").strip()
+            transcript.summary = clean
             break
 
         mod_messages.append({"role": "assistant", "content": mod_text})

@@ -69,7 +69,7 @@ def _build_pass(
             system=system,
             user=user,
             input_schema=schemas.extraction_tool_schema(),
-            validate=schemas.make_extraction_validator(n, text),
+            validate=schemas.make_extraction_validator(n),
         )
     if pass_name == "trap":
         system, user = judge_prompts.trap_prompt(text, persona)
@@ -146,13 +146,26 @@ def aggregate_rubric(runs: list[JudgeRun], rubric: Rubric) -> dict[str, Any]:
     return out
 
 
-def aggregate_extraction(runs: list[JudgeRun], persona: Persona) -> dict[str, Any]:
+def _effective_verdict(v: dict[str, Any], transcript_text: str) -> str:
+    """Downgrade an ungrounded hit/partial to a miss: no grounded quote means it didn't surface."""
+    verdict = v["verdict"]
+    if verdict in ("hit", "partial") and not schemas.span_in_transcript(
+        v.get("quoted_snippet", ""), transcript_text
+    ):
+        return "miss"
+    return verdict
+
+
+def aggregate_extraction(
+    runs: list[JudgeRun], persona: Persona, transcript_text: str
+) -> dict[str, Any]:
     valid = [r.data for r in runs if r.ok and r.data]
     n_truths = len(persona.hidden_truths)
+    downgraded = 0
 
     runs_percent: list[float] = []
     for d in valid:
-        vals = [_VERDICT_VALUE[v["verdict"]] for v in d["verdicts"]]
+        vals = [_VERDICT_VALUE[_effective_verdict(v, transcript_text)] for v in d["verdicts"]]
         runs_percent.append(sum(vals) / len(vals) if vals else 0.0)
 
     per_truth = []
@@ -162,10 +175,14 @@ def aggregate_extraction(runs: list[JudgeRun], persona: Persona) -> dict[str, An
         snippet = ""
         for d in valid:
             for v in d["verdicts"]:
-                if v["index"] == i:
-                    verdicts_i.append(v["verdict"])
-                    if v["verdict"] in ("hit", "partial") and v.get("quoted_snippet") and not snippet:
-                        snippet = v["quoted_snippet"]
+                if v["index"] != i:
+                    continue
+                eff = _effective_verdict(v, transcript_text)
+                if eff != v["verdict"]:
+                    downgraded += 1
+                verdicts_i.append(eff)
+                if eff in ("hit", "partial") and v.get("quoted_snippet") and not snippet:
+                    snippet = v["quoted_snippet"]
         maj = _majority_verdict(verdicts_i)
         hit += maj == "hit"
         partial += maj == "partial"
@@ -192,6 +209,8 @@ def aggregate_extraction(runs: list[JudgeRun], persona: Persona) -> dict[str, An
         "partial": partial,
         "miss": miss,
         "n_truths": n_truths,
+        "n_valid_runs": len(valid),
+        "downgraded_ungrounded": downgraded,
     }
 
 
@@ -254,7 +273,7 @@ async def evaluate_persona(
         "persona_name": persona.name,
         "stress_tests": persona.stress_tests,
         "rubric": aggregate_rubric(rubric_runs, rubric),
-        "extraction": aggregate_extraction(extraction_runs, persona),
+        "extraction": aggregate_extraction(extraction_runs, persona, transcript.as_text()),
         "trap": aggregate_trap(trap_runs, persona),
         "n_judge_runs": judge_runs,
         "errors": [

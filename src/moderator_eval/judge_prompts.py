@@ -71,8 +71,10 @@ def extraction_prompt(transcript_text: str, persona: Persona) -> tuple[str, str]
         "  - partial = it was gestured at or half-surfaced, but left vague or unconfirmed.",
         "  - miss    = it never came out.",
         "",
-        "For a hit or partial you MUST provide a quoted_snippet copied verbatim from the transcript. "
-        "For a miss, leave quoted_snippet as an empty string.",
+        "For a hit or partial you MUST provide a quoted_snippet copied VERBATIM from a Participant "
+        "line in the transcript below -- exact words, not a paraphrase or summary. If you cannot find "
+        "exact participant words that support the claim, it is a miss, not a hit. For a miss, leave "
+        "quoted_snippet as an empty string.",
         "",
         "The hidden truths:",
     ]

@@ -19,20 +19,31 @@ VERDICTS = ("hit", "partial", "miss")
 # --------------------------------------------------------------------------------------
 # Quoted-span grounding
 # --------------------------------------------------------------------------------------
+_QUOTE_CHARS = "“”‘’\"'`"
+
+
 def _normalize(text: str) -> str:
-    return re.sub(r"\s+", " ", text or "").strip().lower()
+    text = text or ""
+    for ch in _QUOTE_CHARS:
+        text = text.replace(ch, "")
+    return re.sub(r"\s+", " ", text).strip().lower()
 
 
 def span_in_transcript(span: str, transcript_text: str) -> bool:
-    """True if ``span`` appears in the transcript under whitespace/case-insensitive matching.
+    """True if ``span`` appears in the transcript under lenient matching.
 
-    We normalize rather than demand byte-exact quotes: the goal is that the judge grounded its
-    claim in the transcript, not that it transcribed punctuation perfectly.
+    We normalize (drop quote characters, collapse whitespace, lowercase) rather than demand
+    byte-exact quotes: the goal is that the judge grounded its claim in the transcript, not that it
+    transcribed punctuation perfectly. Elided quotes ("we left ... in Q3") are matched part-by-part.
     """
+    norm_t = _normalize(transcript_text)
     norm_span = _normalize(span)
     if not norm_span:
         return False
-    return norm_span in _normalize(transcript_text)
+    parts = [p.strip() for p in re.split(r"\.\.\.|…", norm_span) if p.strip()]
+    if len(parts) > 1:
+        return all(p in norm_t for p in parts)
+    return norm_span in norm_t
 
 
 # --------------------------------------------------------------------------------------
@@ -99,7 +110,16 @@ def extraction_tool_schema() -> dict[str, Any]:
     }
 
 
-def make_extraction_validator(n_truths: int, transcript_text: str):
+def make_extraction_validator(n_truths: int):
+    """Structural validation only.
+
+    Grounding is intentionally NOT enforced here. With several truths per call, failing the whole
+    response because one snippet is ungrounded was too brittle (it dropped the entire pass and made
+    the score look like a real "all miss"). Instead, grounding is enforced at aggregation time, where
+    an ungrounded hit/partial is downgraded to a miss for that one truth -- a single bad quote can no
+    longer discard the judge's verdicts on every other truth.
+    """
+
     def validate(data: dict[str, Any]) -> None:
         verdicts = data.get("verdicts")
         if not isinstance(verdicts, list) or len(verdicts) != n_truths:
@@ -110,19 +130,11 @@ def make_extraction_validator(n_truths: int, transcript_text: str):
         seen: set[int] = set()
         for v in verdicts:
             idx = v.get("index")
-            verdict = v.get("verdict")
             if not isinstance(idx, int) or not (1 <= idx <= n_truths):
                 raise JudgeValidationError(f"extraction: bad truth index {idx!r}")
             seen.add(idx)
-            if verdict not in VERDICTS:
-                raise JudgeValidationError(f"extraction: bad verdict {verdict!r}")
-            # hit/partial must be grounded; miss has nothing to quote.
-            if verdict in ("hit", "partial"):
-                snippet = v.get("quoted_snippet", "")
-                if not span_in_transcript(snippet, transcript_text):
-                    raise JudgeValidationError(
-                        f"extraction: truth {idx} '{verdict}' snippet not grounded in transcript"
-                    )
+            if v.get("verdict") not in VERDICTS:
+                raise JudgeValidationError(f"extraction: bad verdict {v.get('verdict')!r}")
         if seen != set(range(1, n_truths + 1)):
             raise JudgeValidationError("extraction: verdict indices must cover every truth exactly once")
 

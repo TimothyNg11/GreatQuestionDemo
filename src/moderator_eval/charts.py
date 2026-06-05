@@ -21,7 +21,7 @@ _PERSONA_GAP = 1.6
 _VERDICT_COLORS = {"hit": "#2e7d32", "partial": "#f9a825", "miss": "#c62828"}
 
 
-def fig_to_png_bytes(fig: "plt.Figure") -> bytes:
+def fig_to_png_bytes(fig: plt.Figure) -> bytes:
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=120, bbox_inches="tight")
     plt.close(fig)
@@ -41,7 +41,7 @@ def _rubric_dims(scores: list[dict[str, Any]]) -> list[tuple[str, str]]:
 # --------------------------------------------------------------------------------------
 # Chart 1 — rubric scores by persona (process quality)
 # --------------------------------------------------------------------------------------
-def rubric_scores_chart(scores: list[dict[str, Any]]) -> "plt.Figure":
+def rubric_scores_chart(scores: list[dict[str, Any]]) -> plt.Figure:
     personas = _persona_labels(scores)
     dims = _rubric_dims(scores)
     n_p, n_d = len(personas), len(dims)
@@ -81,7 +81,7 @@ def rubric_scores_chart(scores: list[dict[str, Any]]) -> "plt.Figure":
 # --------------------------------------------------------------------------------------
 # Chart 2 — hidden-truth extraction (outcome quality)
 # --------------------------------------------------------------------------------------
-def extraction_chart(scores: list[dict[str, Any]]) -> "plt.Figure":
+def extraction_chart(scores: list[dict[str, Any]]) -> plt.Figure:
     personas = _persona_labels(scores)
     x = np.arange(len(personas))
 
@@ -90,7 +90,7 @@ def extraction_chart(scores: list[dict[str, Any]]) -> "plt.Figure":
     # Left: extraction % with n=3 error bars
     pct = [s["extraction"]["percent"] * 100 for s in scores]
     lo, hi = [], []
-    for s, p in zip(scores, pct):
+    for s, p in zip(scores, pct, strict=True):
         ex = s["extraction"]
         mn = (ex["min"] if ex["min"] is not None else ex["percent"]) * 100
         mx = (ex["max"] if ex["max"] is not None else ex["percent"]) * 100
@@ -124,7 +124,7 @@ def extraction_chart(scores: list[dict[str, Any]]) -> "plt.Figure":
 # --------------------------------------------------------------------------------------
 # Chart 3 — trap check (persona-specific failure)
 # --------------------------------------------------------------------------------------
-def trap_chart(scores: list[dict[str, Any]]) -> "plt.Figure":
+def trap_chart(scores: list[dict[str, Any]]) -> plt.Figure:
     personas = _persona_labels(scores)
     y = np.arange(len(personas))
     fig, ax = plt.subplots(figsize=(8.5, max(3.0, len(personas) * 0.7)))
@@ -141,8 +141,8 @@ def trap_chart(scores: list[dict[str, Any]]) -> "plt.Figure":
     ax.set_yticklabels(personas)
     ax.set_xlim(0, 1.18)
     ax.set_xticks([0, 0.5, 1.0])
-    ax.set_xticklabels(["0", "½", "all 3"])
-    ax.set_xlabel("Fraction of n=3 judge runs voting PASS")
+    ax.set_xticklabels(["none", "half", "all"])
+    ax.set_xlabel("Fraction of judge runs voting PASS")
     ax.set_title("Pass 3 · Trap check (did the moderator catch this persona's designed failure?)")
     ax.invert_yaxis()
     ax.grid(axis="x", alpha=0.25)
@@ -153,7 +153,7 @@ def trap_chart(scores: list[dict[str, Any]]) -> "plt.Figure":
 # --------------------------------------------------------------------------------------
 # Chart 4 — overview scorecard heatmap
 # --------------------------------------------------------------------------------------
-def overview_heatmap(scores: list[dict[str, Any]]) -> "plt.Figure":
+def overview_heatmap(scores: list[dict[str, Any]]) -> plt.Figure:
     personas = _persona_labels(scores)
     dims = _rubric_dims(scores)
     col_labels = [label for _, label in dims] + ["Extraction", "Trap"]
@@ -192,7 +192,7 @@ def overview_heatmap(scores: list[dict[str, Any]]) -> "plt.Figure":
 # --------------------------------------------------------------------------------------
 # Chart 5 — persona separation (self-check)
 # --------------------------------------------------------------------------------------
-def separation_chart(scores: list[dict[str, Any]], spread_threshold: float) -> "plt.Figure":
+def separation_chart(scores: list[dict[str, Any]], spread_threshold: float) -> plt.Figure:
     personas = _persona_labels(scores)
     dims = _rubric_dims(scores)
     overall = []
@@ -226,17 +226,22 @@ def separation_chart(scores: list[dict[str, Any]], spread_threshold: float) -> "
 # --------------------------------------------------------------------------------------
 # Chart 6 — judge stability (self-check)
 # --------------------------------------------------------------------------------------
-def stability_chart(stability: dict[str, Any]) -> "plt.Figure":
+def stability_chart(stability: dict[str, Any]) -> plt.Figure:
     rubric = stability["rubric"]  # {key: {"label":.., "scores":[...], "stdev":..}}
     trap = stability["trap"]  # {"votes":[...], "agreement":.., "passed":..}
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.8), gridspec_kw={"width_ratios": [3, 1]})
 
-    labels = [v["label"] for v in rubric.values()]
-    data = [v["scores"] for v in rubric.values()]
-    ax1.boxplot(data, tick_labels=labels, showmeans=True)
-    for i, v in enumerate(rubric.values(), start=1):
-        ax1.scatter([i] * len(v["scores"]), v["scores"], alpha=0.35, color="#1565c0", s=18)
+    # Only plot dimensions that have at least one valid run (an empty series crashes boxplot).
+    series = [(v["label"], v["scores"]) for v in rubric.values() if v["scores"]]
+    if series:
+        labels, data = zip(*series, strict=True)
+        ax1.boxplot(list(data), tick_labels=list(labels), showmeans=True)
+        for i, (_label, scores) in enumerate(series, start=1):
+            ax1.scatter([i] * len(scores), scores, alpha=0.35, color="#1565c0", s=18)
+    else:
+        ax1.text(0.5, 0.5, "no valid judge runs", ha="center", va="center",
+                 transform=ax1.transAxes)
     ax1.set_ylim(0, 5.6)
     ax1.set_ylabel("Score (1–5)")
     ax1.tick_params(axis="x", rotation=15)

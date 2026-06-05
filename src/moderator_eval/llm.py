@@ -17,7 +17,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 # Sentinels that wrap the transcript inside judge prompts; the mock recovers the transcript
 # from between them to produce valid quoted spans.
@@ -40,7 +41,11 @@ Validator = Callable[[dict[str, Any]], None]
 # Real client
 # --------------------------------------------------------------------------------------
 class AnthropicLLMClient:
-    def __init__(self, *, api_key: str | None = None, max_concurrency: int = 5) -> None:
+    MAX_RATE_RETRIES = 8  # rate-limit waits don't count against validation retries
+
+    def __init__(
+        self, *, api_key: str | None = None, max_concurrency: int = 3, sdk_max_retries: int = 6
+    ) -> None:
         import anthropic  # imported lazily so --mock works regardless of env setup
 
         key = api_key or os.environ.get("ANTHROPIC_API_KEY")
@@ -49,8 +54,13 @@ class AnthropicLLMClient:
                 "ANTHROPIC_API_KEY is not set. Set it, or run with --mock for an offline demo."
             )
         self._anthropic = anthropic
-        self._client = anthropic.AsyncAnthropic(api_key=key)
+        # The SDK itself retries 429/5xx with backoff and honors Retry-After; we add a longer,
+        # explicit rate-limit backoff on top so a low per-minute token tier still completes.
+        self._client = anthropic.AsyncAnthropic(api_key=key, max_retries=sdk_max_retries)
         self._sem = asyncio.Semaphore(max_concurrency)
+
+    async def _rate_limit_sleep(self, attempt: int) -> None:
+        await asyncio.sleep(min(40.0, 10.0 * (attempt + 1)))
 
     async def complete(
         self,
@@ -63,22 +73,28 @@ class AnthropicLLMClient:
     ) -> str:
         async with self._sem:
             last_err: Exception | None = None
-            for attempt in range(3):
+            rate_retries = api_retries = 0
+            while True:
                 try:
                     resp = await self._client.messages.create(
-                        model=model,
-                        system=system,
-                        messages=messages,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
+                        model=model, system=system, messages=messages,
+                        temperature=temperature, max_tokens=max_tokens,
                     )
                     return "".join(
                         b.text for b in resp.content if getattr(b, "type", None) == "text"
                     ).strip()
+                except self._anthropic.RateLimitError as e:  # type: ignore[attr-defined]
+                    last_err = e
+                    if rate_retries >= self.MAX_RATE_RETRIES:
+                        break
+                    await self._rate_limit_sleep(rate_retries)
+                    rate_retries += 1
                 except self._anthropic.APIError as e:  # type: ignore[attr-defined]
                     last_err = e
-                    if attempt < 2:
-                        await asyncio.sleep(2**attempt)
+                    if api_retries >= 2:
+                        break
+                    await asyncio.sleep(2**api_retries)
+                    api_retries += 1
             raise LLMError(f"messages.create failed after retries: {last_err}")
 
     async def complete_json(
@@ -98,31 +114,39 @@ class AnthropicLLMClient:
         tool = {"name": tool_name, "description": tool_description, "input_schema": input_schema}
         last_err: Exception | None = None
         async with self._sem:
-            for attempt in range(max_retries + 1):
+            rate_retries = attempts = 0
+            while True:
                 try:
                     resp = await self._client.messages.create(
-                        model=model,
-                        system=system,
+                        model=model, system=system,
                         messages=[{"role": "user", "content": user}],
-                        tools=[tool],
-                        tool_choice={"type": "tool", "name": tool_name},
-                        temperature=temperature,
-                        max_tokens=max_tokens,
+                        tools=[tool], tool_choice={"type": "tool", "name": tool_name},
+                        temperature=temperature, max_tokens=max_tokens,
                     )
                     data = _extract_tool_input(resp, tool_name)
                     if validate is not None:
                         validate(data)
                     return data
+                except self._anthropic.RateLimitError as e:  # type: ignore[attr-defined]
+                    last_err = e  # paced out, not a quality failure -> don't spend an attempt
+                    if rate_retries >= self.MAX_RATE_RETRIES:
+                        break
+                    await self._rate_limit_sleep(rate_retries)
+                    rate_retries += 1
                 except (JudgeValidationError, LLMError) as e:
                     last_err = e
-                    if attempt < max_retries:
-                        await asyncio.sleep(1.0 * (attempt + 1))
+                    if attempts >= max_retries:
+                        break
+                    await asyncio.sleep(0.5 * (attempts + 1))
+                    attempts += 1
                 except self._anthropic.APIError as e:  # type: ignore[attr-defined]
                     last_err = e
-                    if attempt < max_retries:
-                        await asyncio.sleep(2**attempt)
+                    if attempts >= max_retries:
+                        break
+                    await asyncio.sleep(2**attempts)
+                    attempts += 1
         raise JudgeValidationError(
-            f"Judge tool '{tool_name}' failed after {max_retries + 1} attempt(s): {last_err}"
+            f"Judge tool '{tool_name}' failed after retries: {last_err}"
         )
 
 
@@ -143,6 +167,15 @@ def _stable_int(*parts: str) -> int:
 
 def _count_assistant_turns(messages: list[Message]) -> int:
     return sum(1 for m in messages if m.get("role") == "assistant")
+
+
+def _persona_tag(system: str) -> str:
+    """Best-effort persona name from the system prompt, for readable mock transcripts."""
+    marker = "WHO YOU ARE\n"
+    i = system.find(marker)
+    if i != -1:
+        return system[i + len(marker):].split(".")[0].strip() or "Participant"
+    return "Participant"
 
 
 def _extract_transcript(user: str) -> str:
@@ -205,8 +238,11 @@ class MockLLMClient:
         is_persona = "research-interview participant" in system
         turn = _count_assistant_turns(messages) + 1
         if is_persona:
-            idx = (turn - 1) % len(_MOCK_PERSONA_ANSWERS)
-            return _MOCK_PERSONA_ANSWERS[idx]
+            # Rotate the answer set by a persona-specific seed so each persona produces a
+            # distinct transcript (and therefore distinct mock scores / trap outcomes).
+            seed = _stable_int(system) % len(_MOCK_PERSONA_ANSWERS)
+            idx = (turn - 1 + seed) % len(_MOCK_PERSONA_ANSWERS)
+            return f"[{_persona_tag(system)}] {_MOCK_PERSONA_ANSWERS[idx]}"
         # moderator
         if turn >= self.MOCK_MOD_TURNS:
             return (
@@ -284,7 +320,11 @@ class MockLLMClient:
         return {"verdicts": verdicts}
 
     def _mock_trap(self, transcript: str, quote: str, jitter: int) -> dict[str, Any]:
-        passed = (_stable_int(transcript, "trap") + max(0, jitter)) % 3 != 0
+        # Mostly determined by the transcript (so re-judging is stable and personas split ~50/50),
+        # with a rare flip so the n=3 spread isn't always unanimous.
+        base = _stable_int(transcript, "trap") % 2 == 0
+        flip = self._counter % 7 == 0
+        passed = (not base) if flip else base
         return {
             "passed": bool(passed),
             "justification": "Mock trap judgment based on whether the interviewer probed past the surface.",
